@@ -90,7 +90,7 @@ jobs:
           set -euo pipefail
           for dmg in *.dmg; do shasum -a 256 "$dmg" | tee "$dmg.sha256"; done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: dmg-${{ matrix.arch }}
           path: |
