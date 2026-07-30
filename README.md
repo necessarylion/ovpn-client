@@ -13,6 +13,25 @@ add a server, then connect from the menu bar in one click.
   install with Homebrew, nothing to configure.
 - **Passwords in the Keychain.** Never written next to the profile.
 
+## Install
+
+Grab a DMG from [Releases](https://github.com/necessarylion/ovpn-client/releases). There is
+one per architecture — the app bundles OpenVPN itself, and that binary cannot be universal:
+
+| Mac | File |
+|---|---|
+| Apple silicon | `OVPN-Client-<version>-arm64.dmg` |
+| Intel | `OVPN-Client-<version>-x86_64.dmg` |
+
+Open it, drag **OVPN Client** to Applications. The builds are ad-hoc signed rather than
+notarised, so macOS blocks the first launch: right-click the app and choose **Open**, or run
+`xattr -dr com.apple.quarantine "/Applications/OVPN Client.app"`.
+
+Released DMGs need **macOS 15 or later**. The app targets macOS 13, but the bundled OpenVPN
+libraries come from Homebrew bottles built on the macOS 15 CI runners, which carry a macOS 15
+minimum of their own. On macOS 13 or 14, build from source — Homebrew then gives you bottles
+for your own OS.
+
 ## Requirements
 
 - macOS 13 or later
@@ -34,6 +53,35 @@ signs the result.
 
 Move the app to `/Applications` if you want "Open at Login" to work — macOS only registers
 login items for apps in a stable location.
+
+To produce a disk image the way CI does:
+
+```sh
+APP_VERSION=1.0.0 ./Scripts/build-app.sh
+./Scripts/make-dmg.sh                     # dist/OVPN-Client-1.0.0-<arch>.dmg
+```
+
+`make-dmg.sh` mounts the image it just wrote, verifies the signature and runs the bundled
+`openvpn` from inside it, so a packaging mistake fails the build rather than shipping.
+
+## Releasing
+
+`.github/workflows/build.yml` builds both architectures on every push to `main` and every
+pull request — `macos-15` for arm64, `macos-15-intel` for x86_64 — and uploads the DMGs as
+workflow artifacts. Nothing is cross-compiled: each DMG is built on a machine of its own
+architecture, because the vendored `openvpn` and dylibs come from that machine's Homebrew.
+
+To cut a release, push a tag:
+
+```sh
+git tag v1.0.0 && git push origin v1.0.0
+```
+
+`release.yml` then reuses that build workflow, checks both DMGs are present and their
+checksums match, and publishes a GitHub release with the two images plus `.sha256` files.
+The version in the tag is stamped into `Info.plist` at build time (`APP_VERSION`), so the
+committed plist never has to be edited for a release. A manual run
+(**Actions ▸ Release ▸ Run workflow**) takes a version instead and creates the tag itself.
 
 ## First run
 
@@ -116,8 +164,12 @@ Sources/
   ovpnhelper/      the root daemon: process supervision, management interface, DNS
 Scripts/
   build-app.sh     builds and assembles dist/OVPN Client.app
+  make-dmg.sh      packages that bundle into a verified dist/*.dmg
   make-icon.swift  draws the app icon at every size
   uninstall.sh     removes the helper (and optionally your profiles)
+.github/workflows/
+  build.yml        builds arm64 + x86_64 DMGs (CI, and reused by release.yml)
+  release.yml      on a v* tag: build both, publish a GitHub release
 Resources/
   Info.plist       app bundle metadata (LSUIElement, .ovpn document type)
 ```

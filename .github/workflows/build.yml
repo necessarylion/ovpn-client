@@ -1,0 +1,100 @@
+name: Build
+
+# Both a CI check and the build half of a release. The app bundles the openvpn binary and
+# dylibs of the machine that built it, so it cannot be universal — each architecture is
+# built on a native runner and ships as its own DMG.
+#
+# macos-15-intel is the last x86_64 image GitHub offers (available until August 2027).
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+    paths-ignore: ['**.md']
+  workflow_call:
+    inputs:
+      version:
+        description: Version to stamp into the bundle and DMG name.
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          echo "machine: $(uname -m)"
+          swift --version
+          xcodebuild -version
+
+      # openvpn is a build-time dependency only: build-app.sh copies the binary and every
+      # non-system dylib it needs into the bundle, so the released app needs no Homebrew.
+      - name: Install openvpn
+        env:
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+        run: brew install openvpn
+
+      - name: Build app
+        env:
+          APP_VERSION: ${{ inputs.version }}
+          APP_BUILD: ${{ github.run_number }}
+        run: ./Scripts/build-app.sh
+
+      # A runner label silently changing architecture would otherwise produce two DMGs
+      # named differently but holding the same slice, so assert what was actually built.
+      - name: Verify architecture
+        run: |
+          set -euo pipefail
+          app="dist/OVPN Client.app"
+          for binary in \
+            "$app/Contents/MacOS/OVPNClient" \
+            "$app/Contents/Helpers/ovpnhelper" \
+            "$app/Contents/Helpers/openvpn"
+          do
+            archs="$(lipo -archs "$binary")"
+            echo "$binary: $archs"
+            if [ "$archs" != "${{ matrix.arch }}" ]; then
+              echo "::error::expected ${{ matrix.arch }}, got '$archs' for $binary"
+              exit 1
+            fi
+          done
+
+      - name: Package DMG
+        run: ./Scripts/make-dmg.sh --arch "${{ matrix.arch }}" ${{ inputs.version && format('--version {0}', inputs.version) || '' }}
+
+      # Written from inside dist/ so the file records a bare name — `shasum -c` next to the
+      # download then works without editing the path out.
+      - name: Checksum
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          for dmg in *.dmg; do shasum -a 256 "$dmg" | tee "$dmg.sha256"; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dmg-${{ matrix.arch }}
+          path: |
+            dist/*.dmg
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 14

@@ -25,6 +25,8 @@ usage: build-app.sh [--debug]
 
 environment:
   OPENVPN_BIN   Path to the openvpn binary to vendor. Autodetected when unset.
+  APP_VERSION   Marketing version to stamp into Info.plist. Left as-is when unset.
+  APP_BUILD     Build number to stamp into Info.plist. Defaults to APP_VERSION.
 USAGE
 }
 
@@ -128,6 +130,19 @@ mkdir -p "$MACOS" "$RESOURCES" "$LIBDIR" "$WORK"
 cp "$BIN_PATH/OVPNClient" "$MACOS/OVPNClient"
 cp "$INFO_PLIST_SRC" "$CONTENTS/Info.plist"
 printf 'APPL????' > "$CONTENTS/PkgInfo"
+
+# The release workflow stamps the version from the git tag, so the plist in the repo does
+# not have to be edited for every release. A local build passes nothing and keeps its
+# committed values. This happens before signing — a later plist edit would break the
+# bundle signature.
+if [ -n "${APP_VERSION:-}" ]; then
+    VERSION="${APP_VERSION#v}"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" \
+        "$CONTENTS/Info.plist" >/dev/null || die "could not stamp CFBundleShortVersionString"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${APP_BUILD:-$VERSION}" \
+        "$CONTENTS/Info.plist" >/dev/null || die "could not stamp CFBundleVersion"
+    info "version: $VERSION (build ${APP_BUILD:-$VERSION})"
+fi
 
 cp "$BIN_PATH/ovpnhelper" "$HELPERS/ovpnhelper"
 cp "$OPENVPN_SRC" "$HELPERS/openvpn"

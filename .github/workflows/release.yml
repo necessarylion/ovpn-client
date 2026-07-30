@@ -1,0 +1,154 @@
+name: Release
+
+# Push a tag to cut a release:
+#
+#     git tag v1.0.0 && git push origin v1.0.0
+#
+# or run this workflow manually with a version, which creates the tag as part of the
+# release. Either way it builds both architectures and attaches the DMGs.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, e.g. 1.0.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - name: Resolve
+        id: resolve
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            raw="$GITHUB_REF_NAME"
+          else
+            raw="$INPUT_VERSION"
+          fi
+          version="${raw#v}"
+          if ! printf '%s' "$version" | grep -qE '^[0-9]+\.[0-9]+(\.[0-9]+)?([-.][0-9A-Za-z.-]+)?$'; then
+            echo "::error::'$raw' is not a version like 1.0.0 or v1.0.0-beta.1"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "releasing v$version" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  release:
+    name: Publish
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: dmg-*
+          path: artifacts
+          merge-multiple: true
+
+      # Refuse to publish a half release: two DMGs, or nothing. A missing slice would
+      # otherwise look like a deliberate arm64-only release to whoever downloads it.
+      - name: Check assets
+        run: |
+          set -euo pipefail
+          ls -lh artifacts
+          for arch in arm64 x86_64; do
+            dmg="artifacts/OVPN-Client-${{ needs.version.outputs.version }}-$arch.dmg"
+            [ -s "$dmg" ] || { echo "::error::missing $dmg"; exit 1; }
+          done
+          (cd artifacts && shasum -c ./*.sha256)
+
+      - name: Write release notes
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          arm_sha="$(cut -d' ' -f1 < "artifacts/OVPN-Client-$VERSION-arm64.dmg.sha256")"
+          intel_sha="$(cut -d' ' -f1 < "artifacts/OVPN-Client-$VERSION-x86_64.dmg.sha256")"
+          cat > notes.md <<NOTES
+          A macOS menu bar client for OpenVPN.
+
+          ## Download
+
+          | Mac | File |
+          |---|---|
+          | Apple silicon (M1/M2/M3/M4) | \`OVPN-Client-$VERSION-arm64.dmg\` |
+          | Intel | \`OVPN-Client-$VERSION-x86_64.dmg\` |
+
+          Not sure which? Apple menu ▸ About This Mac. "Chip" means Apple silicon,
+          "Processor" means Intel.
+
+          ## Install
+
+          Open the DMG and drag **OVPN Client** to Applications. Because these builds are
+          ad-hoc signed rather than notarised, macOS blocks the first launch — right-click
+          the app and choose **Open**, then confirm. Or clear the quarantine flag:
+
+          \`\`\`sh
+          xattr -dr com.apple.quarantine "/Applications/OVPN Client.app"
+          \`\`\`
+
+          Connecting asks once for your administrator password, to install the privileged
+          helper that runs OpenVPN. It never asks again.
+
+          ## System requirements
+
+          **macOS 15 or later.** The app itself targets macOS 13, but the bundled OpenVPN
+          and its libraries come from Homebrew bottles built on the macOS 15 runners that
+          produce these DMGs, so they carry a macOS 15 minimum. On macOS 13 or 14, build
+          from source instead — see the README.
+
+          ## Checksums
+
+          \`\`\`
+          $arm_sha  OVPN-Client-$VERSION-arm64.dmg
+          $intel_sha  OVPN-Client-$VERSION-x86_64.dmg
+          \`\`\`
+          NOTES
+          cat notes.md
+
+      # --target pins the tag to this commit, which matters for a manual run where the tag
+      # does not exist yet. On a tag push the tag already points here and this is a no-op.
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/*.dmg artifacts/*.sha256 --clobber
+            gh release edit "$TAG" --notes-file notes.md --title "$TAG" --draft=false
+          else
+            gh release create "$TAG" \
+              --title "$TAG" \
+              --notes-file notes.md \
+              --target "$GITHUB_SHA" \
+              artifacts/*.dmg artifacts/*.sha256
+          fi
+          gh release view "$TAG" --json url,assets \
+            --jq '"\(.url)\n" + (.assets[] | "  \(.name)  \(.size) bytes")' \
+            >> "$GITHUB_STEP_SUMMARY"
