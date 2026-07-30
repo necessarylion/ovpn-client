@@ -2,14 +2,13 @@ import Foundation
 import OVPNShared
 
 /// Owns the lifetime of one OpenVPN process: config staging, launch, management wiring,
-/// DNS, and teardown.
+/// and teardown.
 ///
 /// Every method must be called on `queue`, which is the listener's single work queue. That
 /// keeps the state machine free of locks — management notifications, client requests and
 /// process exits are all funnelled through the same serial queue.
 final class VPNSession {
     private let queue: DispatchQueue
-    private let dns = DNSManager()
 
     private var process: Process?
     private var management: ManagementSession?
@@ -21,6 +20,8 @@ final class VPNSession {
     private var offeredPassword: String?
     private var offeredCredentialsUsed = false
     private var pendingPrompt: ManagementSession.PasswordPrompt?
+    /// A connection waiting for the previous one to finish shutting down, i.e. a server switch.
+    private var pendingConnect: ConnectRequest?
 
     private var logBuffer: [LogLine] = []
     private let logBufferLimit = 600
@@ -49,11 +50,31 @@ final class VPNSession {
 
     // MARK: - Connect
 
+    /// Starts a tunnel, or switches to a different one if something is already connected.
+    ///
+    /// A switch has to wait for the old OpenVPN to actually exit before starting the new one.
+    /// Starting both at once looks like it works, but the old process's termination handler
+    /// arrives a moment later and tears down the session that just started — so the user sees
+    /// the new connection fail for no visible reason.
     func connect(_ request: ConnectRequest) throws {
-        if process != nil {
+        // Validated up front so a profile that cannot possibly work never takes down a
+        // working tunnel. startSession sanitizes again; it is only string work on a few KB.
+        _ = try ConfigSanitizer.sanitize(request.config)
+
+        guard process == nil else {
+            pendingConnect = request
+            updateStatus {
+                $0.state = .disconnecting
+                $0.detail = "Switching to \(request.profileName)…"
+            }
             stop(reason: nil, graceful: true)
+            return
         }
 
+        try startSession(request)
+    }
+
+    private func startSession(_ request: ConnectRequest) throws {
         let sanitized = try ConfigSanitizer.sanitize(request.config)
         for directive in Set(sanitized.removedDirectives).sorted() {
             appendLog("Ignored '\(directive)' from the profile: running scripts is not allowed.")
@@ -102,18 +123,18 @@ final class VPNSession {
             self.queue.async {
                 for line in text.components(separatedBy: "\n") where !line.trimmingCharacters(in: .whitespaces).isEmpty {
                     self.appendLog(line)
-                    // The server's pushed DNS servers only ever reach us as a log line, since
-                    // the management interface does not expose pushed options directly.
-                    if let pushed = DNSManager.parsePushReply(line) {
-                        self.dns.apply(servers: pushed.servers, domains: pushed.domains)
-                    }
                 }
             }
         }
 
         process.terminationHandler = { [weak self] finished in
             guard let self else { return }
-            self.queue.async { self.handleProcessExit(status: finished.terminationStatus) }
+            self.queue.async {
+                // Ignore an exit from a session we have already moved on from, so a late
+                // notification cannot dismantle the current one.
+                guard self.process === finished else { return }
+                self.handleProcessExit(status: finished.terminationStatus)
+            }
         }
 
         do {
@@ -242,8 +263,6 @@ final class VPNSession {
             connectTimeout = nil
             appendLog("Connected.")
         } else if state == .reconnecting {
-            // A reconnect may land on a different server, so let it re-push DNS.
-            dns.restore()
             scheduleConnectTimeout()
         }
     }
@@ -314,6 +333,8 @@ final class VPNSession {
     // MARK: - Disconnect
 
     func disconnect() {
+        // An explicit disconnect cancels a switch that has not started yet.
+        pendingConnect = nil
         guard process != nil else {
             updateStatus { $0 = .disconnected }
             return
@@ -366,7 +387,6 @@ final class VPNSession {
         connectTimeout = nil
         pendingPrompt = nil
 
-        dns.restore()
         cleanupRuntimeFiles()
 
         // Either we never asked OpenVPN to stop, or we asked it to stop *because* something
@@ -396,10 +416,28 @@ final class VPNSession {
         offeredUsername = nil
         offeredPassword = nil
         offeredCredentialsUsed = false
+
+        // A server switch was waiting for this teardown to finish.
+        if let pending = pendingConnect {
+            pendingConnect = nil
+            do {
+                try startSession(pending)
+            } catch {
+                let detail = error.localizedDescription
+                appendLog(detail)
+                updateStatus {
+                    $0 = VPNStatus(
+                        state: .failed,
+                        profileID: pending.profileID,
+                        profileName: pending.profileName,
+                        detail: detail
+                    )
+                }
+            }
+        }
     }
 
-    /// Called when the daemon is shutting down; makes sure we never leave a tunnel or
-    /// modified DNS behind.
+    /// Called when the daemon is shutting down; makes sure we never leave a tunnel behind.
     func shutdownImmediately() {
         if let process, process.isRunning {
             kill(process.processIdentifier, SIGTERM)
@@ -407,7 +445,6 @@ final class VPNSession {
             while process.isRunning && Date() < deadline { usleep(50_000) }
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
         }
-        dns.restore()
         cleanupRuntimeFiles()
     }
 

@@ -79,9 +79,12 @@ into "can run code as root". So:
   a non-root process, and writes the config it will actually use into a root-only directory.
 - The socket is `root:admin` mode `0660`, and each connection's peer uid is re-checked against
   the admin group.
-- Because scripts are disabled, the helper applies DNS pushed by the server itself: it reads
-  the `dhcp-option DNS` values out of OpenVPN's log and sets them with `networksetup`,
-  restoring your previous settings on disconnect.
+- DNS is left to OpenVPN. Its built-in `dns-updown` hook counts as a built-in executable, so
+  it still runs at `--script-security 1`, and it converts pushed `dhcp-option DNS` values into
+  the same mechanism. An earlier version of this app set DNS itself with `networksetup`; that
+  was both redundant and harmful — OpenVPN then refused to restore the original settings
+  ("not restoring global DNS configuration, server addresses have changed"), which could leave
+  DNS pointing at a dead resolver after disconnecting.
 
 The trade-off: profiles that genuinely depend on custom `up`/`down` scripts will not work.
 Nothing in a normal provider-issued profile needs them.
@@ -147,8 +150,5 @@ adapts to light and dark menu bars.
   may then fail once, silently, before succeeding. OpenVPN tries to clear a stale interface
   itself on the next run. If connections keep failing straight away, check `ifconfig -l` for
   an orphaned `utun` and reboot or remove it.
-- **DNS is applied to every active network service** rather than just the primary one, and
-  restored on disconnect. If you disconnect uncleanly (force-quit the daemon), run
-  `./Scripts/uninstall.sh` or reset DNS in System Settings.
 - **Not notarised.** The app is ad-hoc signed, so a copy transferred to another Mac will be
   blocked by Gatekeeper until you allow it in System Settings ▸ Privacy & Security.

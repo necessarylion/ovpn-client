@@ -9,7 +9,7 @@ import Foundation
 public enum HelperConstants {
     /// Bumped whenever the wire protocol or the helper payload changes. The app compares
     /// this against the running helper's reply to `hello` and reinstalls on a mismatch.
-    public static let version = 3
+    public static let version = 4
 
     public static let label = "com.ovpnclient.helper"
     public static let appBundleID = "com.ovpnclient.app"
