@@ -45,8 +45,9 @@ enum HelperInstaller {
         return Int(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    /// Runs the install script with one administrator authorisation. Blocking, so call it
-    /// off the main thread.
+    /// Runs the install script with one administrator authorisation. Blocks the main thread
+    /// while the dialog is up, which is deliberate — see `runWithAdministratorPrivileges`.
+    @MainActor
     static func install() throws {
         guard let payloadDirectory, payloadIsPresent() else {
             throw InstallError.payloadMissing("Contents/Helpers/ovpnhelper")
@@ -56,6 +57,7 @@ enum HelperInstaller {
         try runWithAdministratorPrivileges(script: script)
     }
 
+    @MainActor
     static func uninstall() throws {
         try runWithAdministratorPrivileges(script: makeUninstallScript())
     }
@@ -153,9 +155,19 @@ enum HelperInstaller {
 
     // MARK: - Authorisation
 
-    /// Writes the script to the user's private temporary directory and runs it through
+    /// Writes the script to the user's private temporary directory and runs it with
     /// AppleScript's `with administrator privileges`, which shows the standard macOS
     /// authentication dialog.
+    ///
+    /// Run through `NSAppleScript` inside this process rather than by spawning
+    /// `/usr/bin/osascript`. macOS attributes the authentication dialog to whichever process
+    /// asked for the right, so spawning osascript makes the prompt read "osascript wants to
+    /// make changes"; asking from in-process makes it read "OVPN Client" and show the app's
+    /// own icon, which is what the user needs to see before typing a password.
+    ///
+    /// Must be called on the main thread: NSAppleScript is not thread-safe. Blocking here is
+    /// fine — the dialog belongs to a separate system process, so the user can still answer it.
+    @MainActor
     private static func runWithAdministratorPrivileges(script: String) throws {
         let scriptURL = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("ovpnclient-install-\(UUID().uuidString).sh")
@@ -164,30 +176,27 @@ enum HelperInstaller {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
         defer { try? FileManager.default.removeItem(at: scriptURL) }
 
-        let appleScript = """
-        do shell script "/bin/sh " & quoted form of "\(scriptURL.path)" with administrator privileges
+        let source = """
+        do shell script "/bin/sh " & quoted form of "\(scriptURL.path)" \
+        with prompt "OVPN Client needs to install its background helper." \
+        with administrator privileges
         """
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", appleScript]
-
-        let errorPipe = Pipe()
-        process.standardError = errorPipe
-        process.standardOutput = Pipe()
-
-        try process.run()
-        let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-
-        guard process.terminationStatus != 0 else { return }
-
-        let message = String(decoding: errorData, as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        // -128 is AppleScript's "user cancelled".
-        if message.contains("-128") || message.localizedCaseInsensitiveContains("User cancelled") {
-            throw InstallError.cancelled
+        guard let appleScript = NSAppleScript(source: source) else {
+            throw InstallError.scriptFailed("Could not prepare the installation step.")
         }
-        throw InstallError.scriptFailed(message.isEmpty ? "Unknown error." : message)
+
+        var errorInfo: NSDictionary?
+        appleScript.executeAndReturnError(&errorInfo)
+        guard let errorInfo else { return }
+
+        // -128 is AppleScript's "user cancelled".
+        let code = errorInfo[NSAppleScript.errorNumber] as? Int ?? 0
+        if code == -128 { throw InstallError.cancelled }
+
+        let message = (errorInfo[NSAppleScript.errorMessage] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        throw InstallError.scriptFailed(message?.isEmpty == false ? message! : "Unknown error.")
     }
+
 }

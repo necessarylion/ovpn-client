@@ -121,27 +121,23 @@ final class AppState: ObservableObject {
         isInstallingHelper = true
         helper.pauseReconnect()
 
-        // The authorisation dialog blocks, so keep it off the main thread.
-        DispatchQueue.global(qos: .userInitiated).async {
-            var failure: Error?
-            do {
-                try HelperInstaller.install()
-            } catch {
-                failure = error
-            }
-
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.isInstallingHelper = false
-                self.helper.resumeReconnect()
-
-                if let failure {
-                    self.pendingConnectProfileID = nil
-                    if case HelperInstaller.InstallError.cancelled = failure { return }
-                    self.presentError(failure.localizedDescription)
-                }
-            }
+        // Runs on the main thread on purpose: the authorisation dialog is owned by a separate
+        // system process, and asking for the right from here is what makes that dialog say
+        // "OVPN Client" instead of "osascript".
+        var failure: Error?
+        do {
+            try HelperInstaller.install()
+        } catch {
+            failure = error
         }
+
+        isInstallingHelper = false
+        helper.resumeReconnect()
+
+        guard let failure else { return }
+        pendingConnectProfileID = nil
+        if case HelperInstaller.InstallError.cancelled = failure { return }
+        presentError(failure.localizedDescription)
     }
 
     func uninstallHelper() {
@@ -157,26 +153,18 @@ final class AppState: ObservableObject {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
         helper.pauseReconnect()
-        DispatchQueue.global(qos: .userInitiated).async {
-            var failure: Error?
-            do {
-                try HelperInstaller.uninstall()
-            } catch {
-                failure = error
-            }
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.helper.resumeReconnect()
-                if let failure, !(failure is HelperInstaller.InstallError) {
-                    self.presentError(failure.localizedDescription)
-                } else if let error = failure as? HelperInstaller.InstallError,
-                          case .cancelled = error {
-                    return
-                } else if let failure {
-                    self.presentError(failure.localizedDescription)
-                }
-            }
+
+        var failure: Error?
+        do {
+            try HelperInstaller.uninstall()
+        } catch {
+            failure = error
         }
+        helper.resumeReconnect()
+
+        guard let failure else { return }
+        if case HelperInstaller.InstallError.cancelled = failure { return }
+        presentError(failure.localizedDescription)
     }
 
     // MARK: - Connecting
