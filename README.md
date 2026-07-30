@@ -204,3 +204,14 @@ adapts to light and dark menu bars.
   an orphaned `utun` and reboot or remove it.
 - **Not notarised.** The app is ad-hoc signed, so a copy transferred to another Mac will be
   blocked by Gatekeeper until you allow it in System Settings ▸ Privacy & Security.
+
+## License
+
+This project is [MIT licensed](LICENSE).
+
+The released DMGs are not only this project, though: they carry an unmodified `openvpn`
+binary and the OpenSSL, LZO, LZ4 and pkcs11-helper libraries it links against, each under
+its own terms. OpenVPN is **GPL v2**, which governs that binary regardless of the license on
+the code here. The copies shipped are Homebrew's own builds with nothing changed but the
+dylib load paths, so the corresponding source is OpenVPN's upstream release —
+<https://github.com/OpenVPN/openvpn>.
