@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.ovpnclient.app</string>
+	<key>CFBundleName</key>
+	<string>OVPN Client</string>
+	<key>CFBundleDisplayName</key>
+	<string>OVPN Client</string>
+	<key>CFBundleExecutable</key>
+	<string>OVPNClient</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+
+	<!-- Menu bar only: no Dock icon, no menu bar app menu of its own. -->
+	<key>LSUIElement</key>
+	<true/>
+
+	<key>NSHumanReadableCopyright</key>
+	<string>OVPN Client. Bundles OpenVPN, which is licensed under the GNU GPL v2.</string>
+
+	<!-- So a .ovpn can be opened with this app from Finder ("Open With") or by
+	     double-clicking once this is the chosen handler. Rank is Alternate because
+	     other VPN clients and text editors are more likely the user's default. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>OpenVPN Profile</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>net.openvpn.formats.ovpn</string>
+			</array>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>ovpn</string>
+				<string>conf</string>
+				<string>cfg</string>
+			</array>
+		</dict>
+	</array>
+
+	<!-- The .ovpn type is owned by OpenVPN, so it is imported rather than exported. -->
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>net.openvpn.formats.ovpn</string>
+			<key>UTTypeDescription</key>
+			<string>OpenVPN Profile</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>ovpn</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+</dict>
+</plist>

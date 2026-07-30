@@ -113,16 +113,40 @@ Sources/
   ovpnhelper/      the root daemon: process supervision, management interface, DNS
 Scripts/
   build-app.sh     builds and assembles dist/OVPN Client.app
+  make-icon.swift  draws the app icon at every size
   uninstall.sh     removes the helper (and optionally your profiles)
 Resources/
   Info.plist       app bundle metadata (LSUIElement, .ovpn document type)
 ```
+
+## The icon
+
+`Scripts/make-icon.swift` draws the icon with CoreGraphics and writes a `.iconset` that
+`build-app.sh` turns into `AppIcon.icns`. It is geometry rather than a bitmap, so each size is
+drawn at its own resolution instead of being downscaled from one master — and the arms of the
+mark thicken automatically at 16pt and 32pt, where a thin ring would turn to mush.
+
+To adjust the logo, edit the palette and the `outerPoints` / `innerScale` values near the top
+of that file and rebuild. To preview without a full build:
+
+```sh
+swift Scripts/make-icon.swift /tmp/AppIcon.iconset && open /tmp/AppIcon.iconset
+```
+
+The menu bar deliberately does **not** use this mark. A menu bar icon has to say
+connected-or-not at a glance, which a single brand glyph cannot do, so it stays with SF
+Symbols (`lock.shield.fill` when connected, `lock.open` when not) as a template image that
+adapts to light and dark menu bars.
 
 ## Known limitations
 
 - **Profiles needing `up`/`down` scripts are not supported**, by design — see above.
 - **No auto-reconnect on network change.** OpenVPN's own retry handles a flaky link, but
   moving between Wi-Fi networks may need a manual reconnect.
+- **A crashed OpenVPN can leave a `utun` interface behind**, and the next connection attempt
+  may then fail once, silently, before succeeding. OpenVPN tries to clear a stale interface
+  itself on the next run. If connections keep failing straight away, check `ifconfig -l` for
+  an orphaned `utun` and reboot or remove it.
 - **DNS is applied to every active network service** rather than just the primary one, and
   restored on disconnect. If you disconnect uncleanly (force-quit the daemon), run
   `./Scripts/uninstall.sh` or reset DNS in System Settings.
