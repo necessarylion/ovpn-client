@@ -98,9 +98,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         rebuild()
-        openMenuTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshLiveItems() }
         }
+        // The menu tracks events outside the default run loop mode.
+        RunLoop.main.add(timer, forMode: .common)
+        openMenuTimer = timer
     }
 
     func menuDidClose(_ menu: NSMenu) {
@@ -118,12 +121,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let status = state.status
         menu.item(withTag: ItemTag.statusHeader.rawValue)?.title = headerTitle()
         if let detail = menu.item(withTag: ItemTag.detailLine.rawValue) {
-            detail.isHidden = detailTitle() == nil
-            detail.title = detailTitle() ?? ""
+            let title = detailTitle()
+            detail.isHidden = title == nil
+            detail.title = title ?? ""
+            detail.attributedTitle = secondaryText(detail.title)
         }
         if let traffic = menu.item(withTag: ItemTag.trafficLine.rawValue) {
             traffic.isHidden = status.state != .connected
             traffic.title = trafficTitle()
+            traffic.attributedTitle = secondaryText(traffic.title)
         }
     }
 
